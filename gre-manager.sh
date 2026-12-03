@@ -3,7 +3,7 @@ set -Euo pipefail
 BASE=/etc/gre-manager
 TUNNELS=$BASE/tunnels
 BACKUPS=$BASE/backups
-VERSION=1.0.0
+VERSION=1.0.1
 [[ $EUID == 0 ]] || { echo 'Run as root'; exit 1; }
 umask 077
 mkdir -p "$TUNNELS" "$BACKUPS"
@@ -61,6 +61,15 @@ PY
 }
 list(){ local f; for f in "$TUNNELS"/*.conf; do [[ -f $f ]] || continue; load "$(basename "$f" .conf)"; echo "$NAME $LOCAL_GRE -> $REMOTE_GRE (${REMOTE_IPV6:-no IPv6})"; ip -s link show "$NAME" 2>/dev/null || echo DOWN; done; }
 doctor(){ ip -d tunnel show; ip -br addr; ip route; ip -6 route; sysctl net.ipv4.conf.all.rp_filter; command -v ufw >/dev/null && ufw status verbose; echo 'GRE capture: tcpdump -ni any proto gre'; }
-menu(){ while true; do echo "NetBlocks GRE Manager $VERSION"; echo '1 Add | 2 List | 3 Status | 4 Test | 5 Restart | 6 Restart all | 7 Peer | 8 Delete | 9 Doctor | 10 HAProxy | 11 Edit | 12 Rollback | 0 Exit'; read -r -p 'Choose: ' c || return; case $c in
+menu(){ while true; do
+ if [[ -t 1 ]]; then printf '\033[2J\033[H'; fi
+ printf '\033[1;36m%s\033[0m\n' '====================================' '         N E T B L O C K S' '         GRE Tunnel Manager' "         Version $VERSION" '===================================='
+ printf '\n\033[1;36mTUNNEL MANAGEMENT\033[0m\n'
+ printf '\033[32m[%2s]\033[0m %s\n' 1 'Add new tunnel' 2 'List all tunnels' 3 'Tunnel status & traffic' 4 'Test connectivity' 5 'Restart tunnel' 6 'Restart all tunnels' 7 'Show peer configuration' 8 'Delete tunnel' 11 'Edit tunnel' 12 'Rollback configuration'
+ printf '\n\033[1;36mTOOLS & DIAGNOSTICS\033[0m\n'
+ printf '\033[32m[%2s]\033[0m %s\n' 9 'GRE diagnostics' 10 'HAProxy Manager'
+ printf '\n\033[31m[ 0]\033[0m Exit\n\n'
+ read -r -p 'Select an option: ' c || return
+ case $c in
 1) configure no;; 2) list;; 3) choose && systemctl --no-pager status "gre-tunnel@$NAME.service"; ip -s link show "${NAME:-}";; 4) if choose; then load "$NAME"; ping -I "$NAME" -c 5 -W 2 "$REMOTE_GRE"; [[ -z ${REMOTE_IPV6:-} ]] || ping -6 -I "$NAME" -c 3 -W 2 "$REMOTE_IPV6"; read -r -p 'TCP port (optional): ' port; if [[ $port =~ ^[0-9]{1,5}$ ]] && ((10#$port>=1 && 10#$port<=65535)); then nc -vz -w 5 "$REMOTE_GRE" "$port"; [[ -z ${REMOTE_IPV6:-} ]] || nc -6 -vz -w 5 "$REMOTE_IPV6" "$port"; fi; fi;; 5) choose && systemctl restart "gre-tunnel@$NAME.service";; 6) for f in "$TUNNELS"/*.conf; do [[ -f $f ]] && systemctl restart "gre-tunnel@$(basename "$f" .conf).service"; done;; 7) choose && load "$NAME" && peer;; 8) if choose; then read -r -p 'Type YES: ' yes; if [[ $yes == YES ]]; then backup "$NAME" && systemctl disable --now "gre-tunnel@$NAME.service" && rm "$TUNNELS/$NAME.conf"; fi; fi;; 9) doctor;; 10) /root/haproxy-manager.sh;; 11) configure yes;; 12) if choose; then shopt -s nullglob; files=("$BACKUPS/$NAME."*.conf); if ((${#files[@]})); then select f in "${files[@]}"; do [[ -n ${f:-} ]] || continue; old=$(mktemp); cp "$TUNNELS/$NAME.conf" "$old"; backup "$NAME"; cp "$f" "$TUNNELS/$NAME.conf"; if ! systemctl restart "gre-tunnel@$NAME.service"; then cp "$old" "$TUNNELS/$NAME.conf"; systemctl restart "gre-tunnel@$NAME.service"; fi; rm "$old"; break; done; else echo 'No backups'; fi; shopt -u nullglob; fi;; 0) return;; *) echo 'Invalid option';; esac; read -r -p 'Press Enter...' _ || return; done; }
 case ${1:-menu} in menu) menu;; list) list;; doctor) doctor;; *) echo 'Usage: gre-manager [menu|list|doctor]';; esac
